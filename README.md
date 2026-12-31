@@ -1,4 +1,3 @@
-
 # Parallel Word Count with MPI (CST435 Assignment 2)
 
 A word-frequency counter written in Python with **mpi4py**, used to compare performance on **one machine** versus **two machines** (a MacBook and a Linux server) connected over a network.
