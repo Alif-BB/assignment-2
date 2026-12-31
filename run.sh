@@ -15,9 +15,15 @@ SERVER=10.207.154.243
 cd "$(dirname "$0")"
 ./deploy.sh > /dev/null || { echo "deploy.sh failed"; exit 1; }
 
-# wordcount.py uses big.txt unless you give it a different file
-if [ $# -eq 0 ] && [ "$(basename $SCRIPT)" = "wordcount.py" ]; then
-  set -- --file /opt/mpi-cluster/data/big.txt
+# Keep the original benchmark shortcut, even when only --mode or --top is given.
+if [ "$(basename "$SCRIPT")" = "wordcount.py" ]; then
+  has_input=no
+  for option in "$@"; do
+    case "$option" in --file|--file=*) has_input=yes ;; esac
+  done
+  if [ "$has_input" = no ]; then
+    set -- --file /opt/mpi-cluster/data/big.txt "$@"
+  fi
 fi
 
 case $WHERE in
@@ -28,4 +34,4 @@ case $WHERE in
   *) echo "WHERE must be cluster, spread, mac or server"; exit 1 ;;
 esac
 
-"${CMD[@]}" $PY /opt/mpi-cluster/project/$(basename $SCRIPT) "$@"
+"${CMD[@]}" "$PY" "/opt/mpi-cluster/project/$(basename "$SCRIPT")" "$@"

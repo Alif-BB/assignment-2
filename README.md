@@ -1,13 +1,47 @@
-# Parallel Word Count with MPI (CST435 Assignment 2)
+# Parallel word frequency analysis and keyword extraction using MPI
 
-A word-frequency counter written in Python with **mpi4py**, used to compare performance on **one machine** versus **two machines** (a MacBook and a Linux server) connected over a network.
+Rank the words in one UTF-8 plain-text document per run. Use an article, technical manual, transcript, novel, or another text file. The three novels in `data/` are optional benchmark inputs. The program never selects rules by filename, title, or author.
 
-It uses data parallelism in the MapReduce style:
+## Try a document
 
-- **Map:** the input file is cut into equal byte ranges, one per MPI process. Each process counts the words in its own range.
-- **Reduce:** process 0 collects every process's counts and merges them into one total.
+From this folder, use Python 3 to try the included technical README. The serial option uses only the standard library.
 
-The program prints the most common words, the total word count, and the time spent in each phase.
+```sh
+python3 wordcount.py --serial --file README.md --top 5
+python3 wordcount.py --serial --file README.md --top 5 --stopwords examples/stopwords.txt
+```
+
+Replace `README.md` with your own path. Quote paths containing spaces. Export PDF, Word, or other formatted documents to UTF-8 plain text first. The program does not extract text from document formats.
+
+For parallel execution, install MPI and mpi4py in the same environment on the participating hosts. For a local MPI run with four processes, use the following command.
+
+```sh
+mpiexec -n 4 python3 wordcount.py --file README.md --top 5
+```
+
+Use `--serial` only when running directly. For a single-process MPI comparison, launch one MPI process. Section 1 onwards describes the original Mac and Ubuntu deployment. Those scripts contain machine-specific addresses and paths. Check them before running on another network.
+
+## Choose a filter
+
+| Option                             | Words excluded from the ranking                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Default or `--mode english`      | The 198 entries from the [NLTK English stopword list](https://github.com/nltk/nltk_data/blob/gh-pages/packages/corpora/stopwords.zip). This keeps terms such as `must` and `one`. |
+| `--mode books`                   | The English list and 20 optional fiction terms, including `said`, `would`, `mr` and `mrs`.                                                                                   |
+| `--stopwords FILE`               | Adds your own entries to the English or books filter.                                                                                                                                |
+| `--mode custom --stopwords FILE` | Only the words in your file. Useful for other languages or when an English stopword matters.                                                                                         |
+| `--mode all`                     | Nothing. Use this as the unfiltered comparison for the Unicode modes.                                                                                                                |
+| `--mode legacy`                  | Nothing. Uses the original ASCII tokenizer to reproduce historical counts.                                                                                                           |
+
+The built-in lists are in the Python file and need no downloads. The optional example in `examples/stopwords.txt` excludes two common file extensions. Put **one word per line** in a UTF-8 file. The loader skips blank lines, duplicate words, and lines beginning with `#`. It accepts a UTF-8 BOM, normalizes case and apostrophes, and reports the line number for invalid entries. Phrases and hyphenated entries are unsupported. Empty lists and custom lists combined with `all` or `legacy` give errors.
+
+The Unicode modes count sequences of letters and allow internal apostrophes. Case is folded, accents are preserved, and curly apostrophes match straight ones. Digits, underscores and hyphens split tokens. Technical codes, formulas and markup can yield fragments. Languages without spaces or with complex combining marks may need a specialized tokenizer. Frequency provides clues about a topic. It does not establish the document's meaning or predict a label.
+
+## Checks and output
+
+- `Total words` and `unique` include every token before filtering. `Words after filtering` counts occurrences across all retained words, including those outside the displayed top N.
+- Words with equal counts keep their first-occurrence order. An empty file and a file containing only stopwords produce distinct messages.
+- Invalid options, unreadable files, malformed UTF-8 or conflicting machine copies cause a nonzero exit. Input files should stay unchanged for the duration of a job.
+- Run `python3 -m unittest discover -s tests -v` from the extracted project for local tests. The tests use both general text and the included book editions.
 
 ---
 
@@ -37,22 +71,23 @@ All jobs are started from the Mac. The server only runs the processes it is give
 
 ## 2. Files in the project folder
 
-| File                | Purpose                                                                        |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `hello.py`        | Tiny test: every process prints its rank and machine name.                     |
-| `wordcount.py`    | The word-count program (Map and Reduce).                                       |
-| `deploy.sh`       | Copies every `.py` file to `/opt/mpi-cluster/project` on both machines.    |
-| `run.sh`          | Runs a `.py` file on the cluster without typing the long `mpirun` command. |
-| `bench.sh`        | Runs the whole benchmark (1 machine vs 2 machines) and writes `results.csv`. |
-| `update-hosts.sh` | Rewrites `~/hosts` with the Mac's current IP address.                        |
-| `data/`           | The downloaded books and the combined `big.txt`.                             |
-| `results.csv`     | Benchmark output (created by `bench.sh`).                                    |
+| File                       | Purpose                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| `hello.py`               | Tiny test: every process prints its rank and machine name.                     |
+| `wordcount.py`           | The word-count program (Map and Reduce).                                       |
+| `deploy.sh`              | Copies every `.py` file to `/opt/mpi-cluster/project` on both machines.    |
+| `run.sh`                 | Runs a `.py` file on the cluster without typing the long `mpirun` command. |
+| `bench.sh`               | Runs the whole benchmark (1 machine vs 2 machines) and writes `results.csv`. |
+| `update-hosts.sh`        | Rewrites `~/hosts` with the Mac's current IP address.                        |
+| `data/`                  | Three optional books. Build `big.txt` locally using section 3.               |
+| `results.csv`            | Historical measurements from the original tokenizer.                           |
+| `examples/stopwords.txt` | An optional short custom list for the README.                                  |
 
 ---
 
 ## 3. One-time setup (summary)
 
-These steps are already done on this cluster. They are listed so the setup can be repeated.
+The setup below describes the original cluster. Use your own hostnames, usernames, paths and slot counts. The `run.sh` helper deploys code over SSH even for its local Mac option. Direct Python and MPI commands above do not use that helper.
 
 **1. SSH from the Mac to the server without a password.** Create a key with `ssh-keygen -t ed25519`, then `ssh-copy-id`. Because the usernames differ, add this to `~/.ssh/config` on the Mac:
 
@@ -107,14 +142,9 @@ python3 -m venv /opt/mpi-cluster/venv
 10.207.154.243 slots=4
 ```
 
-**6. Build the dataset** in the project folder, then copy it to both machines:
+**6. Choose a dataset.** Put the same UTF-8 text file at the same absolute path on each machine. To reproduce the original workload, combine the Project Gutenberg editions of [War and Peace](https://www.gutenberg.org/ebooks/2600), [Pride and Prejudice](https://www.gutenberg.org/ebooks/1342) and [Moby Dick](https://www.gutenberg.org/ebooks/2701) supplied in this project. Run from the project folder and copy the result to both machines.
 
 ```
-mkdir data && cd data
-curl -L -o book1.txt https://www.gutenberg.org/cache/epub/2600/pg2600.txt
-curl -L -o book2.txt https://www.gutenberg.org/cache/epub/1342/pg1342.txt
-curl -L -o book3.txt https://www.gutenberg.org/cache/epub/2701/pg2701.txt
-cd ..
 for i in $(seq 1 20); do cat data/book1.txt data/book2.txt data/book3.txt; done > data/big.txt
 
 mkdir -p /opt/mpi-cluster/data
@@ -184,21 +214,26 @@ Examples:
 
 ### Options of `wordcount.py`
 
-| Option           | Meaning                                                              | Default                                    |
-| ---------------- | -------------------------------------------------------------------- | ------------------------------------------ |
-| `--file PATH`  | Input text file. Must exist at this path on **both** machines. | required (`run.sh` supplies `big.txt`) |
-| `--top N`      | How many of the most common words to print                           | `10`                                     |
-| `--label TEXT` | Tag written into the `RESULT,` line (used by `bench.sh`)         | `test`                                   |
-| `--rep N`      | Repetition number written into the `RESULT,` line                  | `1`                                      |
+| Option               | Meaning                                                                        | Default                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `--file PATH`      | Input text file at the same path on all participating machines.                | Required by Python. The cluster wrapper supplies `/opt/mpi-cluster/data/big.txt` if omitted. |
+| `--mode MODE`      | Choose `english`, `books`, `custom`, `all` or `legacy`.              | `english`                                                                                    |
+| `--stopwords FILE` | UTF-8 list on the rank 0 machine. Use an absolute path when distributing work. | No extra list                                                                                  |
+| `--serial`         | Direct Python execution without MPI.                                           | Off                                                                                            |
+| `--top N`          | How many of the most common words to print                                     | `10`                                                                                         |
+| `--label TEXT`     | Tag written into the `RESULT,` line (used by `bench.sh`)                   | `test`                                                                                       |
+| `--rep N`          | Repetition number written into the `RESULT,` line                            | `1`                                                                                          |
 
 ---
 
 ## 6. Running the benchmark
 
+Deploy the same program on both hosts. The script writes `results.csv` or chooses a timestamped name if it already exists. Read the file named in its completion message. A failed run, invalid result line, or inconsistent totals stop the benchmark. A partial file is not a completed experiment. Compare timings within one tokenizer version.
+
 ```
+./deploy.sh
 ./update-hosts.sh            # make sure ~/hosts has the Mac's current IP
-caffeinate -i ./bench.sh     # about 5 minutes; keeps the Mac awake
-cat results.csv
+caffeinate -i ./bench.sh     # keeps the Mac awake
 ```
 
 For a fair test, keep the Mac plugged in and close heavy apps (browsers, video calls), because background load changes the timings.
@@ -206,7 +241,7 @@ For a fair test, keep the Mac plugged in and close heavy apps (browsers, video c
 To benchmark a different file, pass it as an argument. It must exist at the same path on both machines:
 
 ```
-caffeinate -i ./bench.sh /opt/mpi-cluster/data/bigger.txt
+caffeinate -i ./bench.sh /opt/mpi-cluster/data/big.txt
 ```
 
 `bench.sh` first does one unrecorded warm-up run, then repeats each of these 3 times:
@@ -221,49 +256,50 @@ That is 33 runs in total. Use the **average of the 3 repetitions** when comparin
 
 ### Columns in `results.csv`
 
-| Column                            | Meaning                                                                                 |
-| --------------------------------- | --------------------------------------------------------------------------------------- |
-| `label`                         | `mac`, `server` or `cluster`                                                      |
-| `ranks`                         | Number of processes                                                                     |
-| `rep`                           | Repetition number (1 to 3)                                                              |
-| `total_s`                       | Total time in seconds, the main number for speedup                                      |
-| `map_min_s`, `map_max_s`      | Fastest and slowest process's counting time. A big gap means one machine finishes late. |
-| `reduce_s`                      | Time to merge the results on process 0                                                  |
-| `total_words`, `unique_words` | The answer. These must be identical in every row.                                       |
+| Column                            | Meaning                                                                                                                                |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`                         | `mac`, `server` or `cluster`                                                                                                     |
+| `ranks`                         | Number of processes                                                                                                                    |
+| `rep`                           | Repetition number (1 to 3)                                                                                                             |
+| `total_s`                       | Elapsed seconds on rank 0 from counting through merging, including synchronization. Excludes startup, preflight, ranking and printing. |
+| `map_min_s`, `map_max_s`      | Fastest and slowest process's counting time. A big gap means one machine finishes late.                                                |
+| `reduce_s`                      | Time spent gathering and merging the dictionaries on rank 0.                                                                           |
+| `total_words`, `unique_words` | Counts before filtering. These must match for the same input and tokenizer at every rank count.                                        |
 
 ---
 
-## 7. Example output
+## 7. Expected counts for the combined dataset
+
+The three included books repeated 20 times give the following default output, omitting the machine-specific path and timings.
 
 ```
-Ranks: 12   file: /opt/mpi-cluster/data/big.txt
-Top words:
-  the            1086340
-  and             653140
-  to              517500
-  of              514500
-  a               349680
-  in              306740
-  he              265360
-  that            259320
-  his             236380
-  was             217800
-Total words: 18803280   unique: 26681
-Time: total 2.73s | map 1.27-1.50s | reduce 1.22s
-RESULT,test,12,1,2.731,1.268,1.505,1.222,18803280,26681
+Top words (english):
+  said              71060
+  one               65580
+  would             45620
+  prince            37900
+  could             37280
+  pierre            35920
+  man               34220
+  like              29740
+  time              29280
+  old               26100
+Words after filtering: 8960680   removed: 9441920
+Total words: 18402600   unique: 27625
 ```
 
-**Correctness check:** for the 100 MB `big.txt`, every run must report `Total words: 18803280` and `unique: 26681`, no matter how many processes or machines are used. If the numbers change, the file splitting has a bug.
+The Unicode tokenizer keeps accented names and contractions together. This changes the full word totals compared with the old tokenizer. The original `--mode legacy` totals are 18,803,280 words and 26,681 unique words.
 
 ---
 
 ## 8. How `wordcount.py` works
 
-1. **Split.** With `P` processes and a file of `N` bytes, process `r` takes bytes `r*N/P` up to `(r+1)*N/P`. A word belongs to the process whose range contains the word's first byte. A process that starts in the middle of a word skips ahead to the next boundary, and a process whose range ends in the middle of a word reads on to finish it. This way no word is split or counted twice.
-2. **Map.** Each process lowercases its text, extracts words with the regular expression `[a-z']+`, and counts them in a `Counter`.
-3. **Barrier.** All processes wait for the slowest one, so the reduce time is measured on its own.
-4. **Reduce.** Process 0 collects the `Counter` from every process with `comm.gather` and adds them together.
-5. **Timing.** `MPI.Wtime()` measures the total, map and reduce phases. The fastest and slowest map times are collected with `comm.reduce`.
+1. **Check the inputs.** Before starting the timer, all MPI ranks check file sizes. One process per distinct MPI processor name calculates a SHA-256 digest. This reads each host's file before timing and may warm its file cache. Use distinct hostnames and the same mounted file for all processes on a host.
+2. **Split.** Each process takes a byte range. Adjacent processes move their shared cut forward to the same ASCII whitespace boundary so a split word belongs to one process. A process can receive an empty range.
+3. **Count locally.** Each rank reads blocks of about 4 MB, extending to a safe boundary. A very long stretch without spaces can require a larger block and leave some ranks idle. The word counters also grow with vocabulary size.
+4. **Synchronize.** Ranks exchange read errors before gathering counts. An invalid block causes a shared failure. Map timings include reading, decoding and counting.
+5. **Merge.** Rank 0 gathers all local dictionaries in rank order and sums the frequencies. This can be a memory bottleneck for very large vocabularies. The CSV retains the original nine columns.
+6. **Rank.** After timing, rank 0 removes stopwords from a copy of the counts before selecting the top N. Filtering changes which words are displayed. It does not reduce the dictionaries transmitted over MPI.
 
 ---
 

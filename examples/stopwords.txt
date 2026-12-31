@@ -1,0 +1,4 @@
+# Example optional filter for shell and Python file extensions in the README.
+# Replace these with terms that are uninformative for your own documents.
+sh
+py
